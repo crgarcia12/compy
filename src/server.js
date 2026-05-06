@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const express = require('express');
-const { listJudges, askJudge, endpointConfigured } = require('./judges');
+const { listJudges, askJudge, endpointConfigured, refreshJudges } = require('./judges');
 const { classifyAnswer, aggregate } = require('./classify');
 
 const PORT = Number(process.env.PORT) || 8080;
@@ -101,9 +101,12 @@ app.post('/api/compare', async (req, res) => {
 });
 
 if (require.main === module) {
-  app.listen(PORT, '0.0.0.0', () => {
-    // eslint-disable-next-line no-console
-    console.log(`compy listening on 0.0.0.0:${PORT} (foundry=${endpointConfigured()})`);
+  // Best-effort discovery of deployments before we accept traffic.
+  refreshJudges().catch(() => {}).finally(() => {
+    app.listen(PORT, '0.0.0.0', () => {
+      // eslint-disable-next-line no-console
+      console.log(`compy listening on 0.0.0.0:${PORT} (foundry=${endpointConfigured()})`);
+    });
   });
 }
 

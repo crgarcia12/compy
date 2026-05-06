@@ -4,11 +4,13 @@ const https = require('node:https');
 const http = require('node:http');
 
 // Catalog of "judges" — virtual personas representing models from AI Foundry.
-// In production each maps to a real deployment in your AI Foundry project.
-// When AZURE_AI_FOUNDRY_ENDPOINT + AZURE_AI_FOUNDRY_KEY are set we call them
-// for real; otherwise we fall back to deterministic simulated answers so the
-// app is fully demoable without spending tokens.
-const JUDGES = [
+// The list is dynamic:
+//   • If AZURE_AI_FOUNDRY_DEPLOYMENTS is set (comma-separated list of
+//     deployment names), use exactly those.
+//   • Else if AZURE_AI_FOUNDRY_ENDPOINT/KEY are set, the list is discovered
+//     from the running Foundry account at startup (and refreshed every 5 min).
+//   • Else fall back to a curated default catalog used by the simulator.
+const DEFAULT_JUDGES = [
   { id: 'gpt-4o',           vendor: 'OpenAI',     deployment: 'gpt-4o' },
   { id: 'gpt-4o-mini',      vendor: 'OpenAI',     deployment: 'gpt-4o-mini' },
   { id: 'gpt-5-mini',       vendor: 'OpenAI',     deployment: 'gpt-5-mini' },
@@ -19,11 +21,78 @@ const JUDGES = [
   { id: 'cohere-command-r', vendor: 'Cohere',     deployment: 'cohere-command-r-plus' },
 ];
 
-function listJudges() { return JUDGES.map((j) => ({ id: j.id, vendor: j.vendor })); }
+let cachedJudges = DEFAULT_JUDGES.slice();
+let lastDiscoveryAt = 0;
 
 function endpointConfigured() {
   return Boolean(process.env.AZURE_AI_FOUNDRY_ENDPOINT && process.env.AZURE_AI_FOUNDRY_KEY);
 }
+
+function vendorFor(modelName) {
+  const m = modelName.toLowerCase();
+  if (m.includes('gpt') || m.includes('o1') || m.includes('o3')) return 'OpenAI';
+  if (m.includes('phi')) return 'Microsoft';
+  if (m.includes('mistral') || m.includes('mixtral')) return 'Mistral';
+  if (m.includes('llama')) return 'Meta';
+  if (m.includes('cohere') || m.includes('command')) return 'Cohere';
+  if (m.includes('deepseek')) return 'DeepSeek';
+  if (m.includes('jamba')) return 'AI21';
+  return 'Unknown';
+}
+
+// Discover deployments by hitting the data-plane /openai/deployments endpoint
+// (works for AI Foundry / Azure OpenAI accounts).
+async function discoverDeployments() {
+  if (!endpointConfigured()) return null;
+  const endpoint = process.env.AZURE_AI_FOUNDRY_ENDPOINT.replace(/\/$/, '');
+  const apiVersion = process.env.AZURE_AI_FOUNDRY_API_VERSION || '2024-10-21';
+  const url = `${endpoint}/openai/deployments?api-version=${apiVersion}`;
+  try {
+    const res = await httpJson(url, {
+      method: 'GET',
+      headers: { 'api-key': process.env.AZURE_AI_FOUNDRY_KEY },
+      timeoutMs: 10000,
+    });
+    const items = res?.data || res?.value || [];
+    const judges = items
+      .map((d) => {
+        const name = d.id || d.name;
+        const model = d.model?.name || d.model || name;
+        return name ? { id: name, vendor: vendorFor(String(model)), deployment: name } : null;
+      })
+      .filter(Boolean);
+    return judges.length ? judges : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function refreshJudges() {
+  const explicit = (process.env.AZURE_AI_FOUNDRY_DEPLOYMENTS || '').trim();
+  if (explicit) {
+    cachedJudges = explicit.split(',').map((s) => s.trim()).filter(Boolean).map((name) => ({
+      id: name, vendor: vendorFor(name), deployment: name,
+    }));
+    lastDiscoveryAt = Date.now();
+    return cachedJudges;
+  }
+  if (endpointConfigured()) {
+    const discovered = await discoverDeployments();
+    if (discovered) cachedJudges = discovered;
+  }
+  lastDiscoveryAt = Date.now();
+  return cachedJudges;
+}
+
+function judges() {
+  if (Date.now() - lastDiscoveryAt > 5 * 60 * 1000) {
+    // fire-and-forget refresh; current request uses cached value
+    refreshJudges().catch(() => {});
+  }
+  return cachedJudges;
+}
+
+function listJudges() { return judges().map((j) => ({ id: j.id, vendor: j.vendor })); }
 
 // Real call to Azure AI Foundry / Azure OpenAI compatible endpoint.
 // Endpoint shape (Azure OpenAI): https://<name>.openai.azure.com
@@ -122,4 +191,4 @@ async function askJudge(judge, question, buckets) {
     source: 'simulated' };
 }
 
-module.exports = { JUDGES, listJudges, askJudge, endpointConfigured };
+module.exports = { DEFAULT_JUDGES, listJudges, askJudge, endpointConfigured, refreshJudges };
