@@ -24,8 +24,63 @@ const DEFAULT_JUDGES = [
 let cachedJudges = DEFAULT_JUDGES.slice();
 let lastDiscoveryAt = 0;
 
+function hasKeyAuth() {
+  return Boolean(process.env.AZURE_AI_FOUNDRY_KEY);
+}
+
+function hasSpAuth() {
+  return Boolean(
+    process.env.AZURE_AI_FOUNDRY_TENANT_ID &&
+    process.env.AZURE_AI_FOUNDRY_CLIENT_ID &&
+    process.env.AZURE_AI_FOUNDRY_CLIENT_SECRET
+  );
+}
+
 function endpointConfigured() {
-  return Boolean(process.env.AZURE_AI_FOUNDRY_ENDPOINT && process.env.AZURE_AI_FOUNDRY_KEY);
+  return Boolean(process.env.AZURE_AI_FOUNDRY_ENDPOINT) && (hasKeyAuth() || hasSpAuth());
+}
+
+// AAD token cache for service-principal auth (subscriptions that forbid keys).
+let _tokenCache = { token: null, expiresAt: 0 };
+async function getAadToken() {
+  const now = Date.now();
+  if (_tokenCache.token && now < _tokenCache.expiresAt - 60_000) return _tokenCache.token;
+  const tenant = process.env.AZURE_AI_FOUNDRY_TENANT_ID;
+  const clientId = process.env.AZURE_AI_FOUNDRY_CLIENT_ID;
+  const secret = process.env.AZURE_AI_FOUNDRY_CLIENT_SECRET;
+  const scope = process.env.AZURE_AI_FOUNDRY_SCOPE || 'https://cognitiveservices.azure.com/.default';
+  const url = `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`;
+  const body = new URLSearchParams({
+    grant_type: 'client_credentials',
+    client_id: clientId,
+    client_secret: secret,
+    scope,
+  }).toString();
+  const res = await httpJson(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      'content-length': Buffer.byteLength(body),
+    },
+    body,
+    timeoutMs: 10000,
+  });
+  const json = res;
+  if (!json.access_token) throw new Error('AAD token response missing access_token');
+  _tokenCache = {
+    token: json.access_token,
+    expiresAt: now + (Number(json.expires_in || 3600) * 1000),
+  };
+  return _tokenCache.token;
+}
+
+async function authHeaders() {
+  if (hasKeyAuth()) return { 'api-key': process.env.AZURE_AI_FOUNDRY_KEY };
+  if (hasSpAuth()) {
+    const tok = await getAadToken();
+    return { authorization: `Bearer ${tok}` };
+  }
+  throw new Error('No Foundry credentials configured');
 }
 
 function vendorFor(modelName) {
@@ -48,9 +103,10 @@ async function discoverDeployments() {
   const apiVersion = process.env.AZURE_AI_FOUNDRY_API_VERSION || '2024-10-21';
   const url = `${endpoint}/openai/deployments?api-version=${apiVersion}`;
   try {
+    const headers = await authHeaders();
     const res = await httpJson(url, {
       method: 'GET',
-      headers: { 'api-key': process.env.AZURE_AI_FOUNDRY_KEY },
+      headers,
       timeoutMs: 10000,
     });
     const items = res?.data || res?.value || [];
@@ -111,10 +167,11 @@ async function askFoundry(judge, question, buckets) {
     temperature: 0.2,
     max_tokens: 120,
   });
+  const auth = await authHeaders();
   const res = await httpJson(url, {
     method: 'POST',
     headers: {
-      'api-key': process.env.AZURE_AI_FOUNDRY_KEY,
+      ...auth,
       'content-type': 'application/json',
       'content-length': Buffer.byteLength(body),
     },

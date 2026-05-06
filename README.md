@@ -18,9 +18,21 @@ Browser ──► Express (this repo) ──► Azure AI Foundry deployments
             classify by alias ──► aggregate ──► Chart.js (bar + pie)
 ```
 
-If `AZURE_AI_FOUNDRY_ENDPOINT` and `AZURE_AI_FOUNDRY_KEY` are not set the
-backend falls back to a deterministic simulation so the UI is fully demoable
-without spending tokens.
+If no Foundry credentials are configured the backend falls back to a
+deterministic simulation so the UI is fully demoable without spending tokens.
+
+Two auth modes are supported (use whichever your subscription allows):
+
+| Mode | Required env vars |
+|------|-------------------|
+| API key | `AZURE_AI_FOUNDRY_ENDPOINT`, `AZURE_AI_FOUNDRY_KEY` |
+| Service principal (AAD) | `AZURE_AI_FOUNDRY_ENDPOINT`, `AZURE_AI_FOUNDRY_TENANT_ID`, `AZURE_AI_FOUNDRY_CLIENT_ID`, `AZURE_AI_FOUNDRY_CLIENT_SECRET` |
+
+The service-principal path is required when your Azure policy disables local
+keys on Cognitive Services accounts. The SP must hold the **Cognitive Services
+User** role (or **Azure AI Developer**) on the Foundry account; the app
+requests tokens from `https://cognitiveservices.azure.com/.default` via the
+client-credentials flow and caches them until expiry.
 
 ## Run locally
 
