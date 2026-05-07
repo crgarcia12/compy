@@ -142,7 +142,7 @@ function render(data) {
         <pre class="answer">${escape(m.answer || '(no answer)')}</pre>
         ${typeof m.durationMs === 'number' ? `<p class="muted">⏱ Took ${m.durationMs} ms</p>` : ''}
         ${m.prompt && m.prompt !== data.prompt ? `<h4>Prompt for this model</h4><pre class="answer">${escape(m.prompt)}</pre>` : ''}
-        ${m.error ? `<p class="error">⚠ ${escape(m.error)}</p>` : ''}
+        ${m.error ? `<div class="error-block"><p class="error">⚠ ${escape(m.error)}</p>${errorHint(m.error)}</div>` : ''}
       </div>
     </details>
   `).join('');
@@ -152,6 +152,26 @@ function formatMs(ms) {
   if (typeof ms !== 'number' || !isFinite(ms)) return '';
   if (ms < 1000) return ms + ' ms';
   return (ms / 1000).toFixed(2) + ' s';
+}
+
+function errorHint(err) {
+  const s = String(err || '');
+  if (/MaaS\/chat\/completions/i.test(s) || /PermissionDenied/i.test(s)) {
+    return `<p class="hint">
+      ↳ This non-OpenAI deployment is reached via the Foundry <code>/models</code> ("MaaS")
+      data plane. The app's service principal only has <code>Cognitive Services OpenAI User</code>,
+      which doesn't cover MaaS. An Azure <strong>Owner</strong> needs to grant
+      <code>Cognitive Services User</code> (or <code>Azure AI User</code>) on the Foundry account.
+      See <code>scripts/grant-foundry-rbac.sh</code>.
+    </p>`;
+  }
+  if (/InsufficientQuota/i.test(s)) {
+    return `<p class="hint">↳ Model deployed but TPM quota = 0. Request quota in the Azure portal under "Model + endpoint" → quotas.</p>`;
+  }
+  if (/ServiceModelDeprecat/i.test(s)) {
+    return `<p class="hint">↳ Model version is deprecated by Foundry. Pick a newer version.</p>`;
+  }
+  return '';
 }
 
 function escape(s) {
