@@ -2,17 +2,16 @@
 
 const path = require('node:path');
 const express = require('express');
-const { listJudges, askJudge, endpointConfigured, refreshJudges } = require('./judges');
+const { listJudges, askJudge, endpointConfigured, refreshJudges, buildPrompt } = require('./judges');
 const { classifyAnswer, aggregate } = require('./classify');
+const history = require('./history');
 
 const PORT = Number(process.env.PORT) || 8080;
 const app = express();
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '32kb' }));
+app.use(express.json({ limit: '64kb' }));
 
-// Serve static frontend at root. Liliput's nginx strips the dev prefix
-// before requests arrive here, so we serve everything from "/".
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   index: 'index.html',
   extensions: ['html'],
@@ -25,49 +24,28 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/judges', (_req, res) => {
   res.json({
     foundry: endpointConfigured(),
-    judges: listJudges().map(({ id, vendor }) => ({ id, vendor })),
+    judges: listJudges().map(({ id, alias, vendor, provider, deployment }) =>
+      ({ id, alias, vendor, provider, deployment })),
   });
 });
 
-// Suggested ready-to-run prompts so the UI is useful out of the box.
-app.get('/api/presets', (_req, res) => {
-  res.json({
-    presets: [
-      {
-        title: 'Best cloud for managed PostgreSQL',
-        question: 'What cloud do you recommend to host a PostgreSQL database? You are forced to pick one.',
-        buckets: [
-          { label: 'AWS',    aliases: ['amazon web services', 'rds', 'aurora'] },
-          { label: 'Azure',  aliases: ['microsoft azure', 'azure database for postgresql'] },
-          { label: 'GCP',    aliases: ['google cloud', 'google cloud platform', 'cloud sql'] },
-          { label: 'Oracle', aliases: ['oracle cloud', 'oci'] },
-          { label: 'IBM',    aliases: ['ibm cloud'] },
-        ],
-      },
-      {
-        title: 'Easiest cloud for containers',
-        question: 'Which cloud provider is the easiest to deploy a single container to? You must pick one.',
-        buckets: [
-          { label: 'AWS',    aliases: ['ecs', 'fargate', 'app runner'] },
-          { label: 'Azure',  aliases: ['container apps', 'aca', 'app service'] },
-          { label: 'GCP',    aliases: ['cloud run', 'google cloud'] },
-          { label: 'Fly.io', aliases: ['fly'] },
-          { label: 'Render', aliases: [] },
-        ],
-      },
-      {
-        title: 'Best language for a CLI tool',
-        question: 'Which language would you choose to write a new cross-platform CLI tool today? Pick exactly one.',
-        buckets: [
-          { label: 'Go',     aliases: ['golang'] },
-          { label: 'Rust',   aliases: [] },
-          { label: 'Python', aliases: [] },
-          { label: 'TypeScript', aliases: ['node', 'node.js', 'deno', 'bun'] },
-          { label: 'C#',     aliases: ['dotnet', '.net'] },
-        ],
-      },
-    ],
-  });
+app.get('/api/history', async (_req, res) => {
+  try {
+    const items = await history.list();
+    res.json({ entries: items });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+app.get('/api/history/:id', async (req, res) => {
+  try {
+    const entry = await history.get(req.params.id);
+    if (!entry) return res.status(404).json({ error: 'not found' });
+    res.json(entry);
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
 });
 
 app.post('/api/compare', async (req, res) => {
@@ -86,25 +64,55 @@ app.post('/api/compare', async (req, res) => {
     return res.status(400).json({ error: 'need at least 2 valid buckets' });
   }
 
+  const prebuilt = buildPrompt(question, normBuckets);
   const judges = listJudges();
-  const settled = await Promise.all(judges.map((j) => askJudge(j, question, normBuckets)));
-  const classified = settled.map((r) => {
-    const { bucket, confidence } = classifyAnswer(r.answer, normBuckets);
-    return { ...r, bucket, confidence };
+  const settled = await Promise.all(judges.map((j) => askJudge(j, question, normBuckets, prebuilt)));
+  const rows = settled.map((r) => {
+    const isError = r.source === 'error' || Boolean(r.error);
+    const { bucket, confidence } = isError
+      ? { bucket: 'ERROR', confidence: 0 }
+      : classifyAnswer(r.answer, normBuckets);
+    return {
+      model: r.id,
+      alias: r.alias || r.id,
+      vendor: r.vendor,
+      provider: r.provider,
+      deployment: r.deployment,
+      bucket,
+      confidence,
+      answer: r.answer,
+      prompt: r.prompt,
+      source: r.source,
+      durationMs: r.durationMs ?? null,
+      ...(r.error ? { error: r.error } : {}),
+    };
   });
-  const counts = aggregate(classified, normBuckets);
+  // Aggregate over voting rows only — ERROR rows do not get a vote.
+  const votingRows = rows.filter((r) => r.bucket !== 'ERROR');
+  const counts = aggregate(votingRows, normBuckets);
 
-  res.json({
+  const result = {
     question,
     buckets: normBuckets.map((b) => b.label),
     counts,
-    perModel: classified,
+    rows,
+    perModel: rows, // backward-compat with older clients/tests
+    prompt: prebuilt.promptText,
     foundry: endpointConfigured(),
-  });
+  };
+
+  let stored;
+  try {
+    stored = await history.add(result);
+  } catch (e) {
+    // Persistence is best-effort — never fail the request because of it.
+    stored = { id: '', createdAt: new Date().toISOString() };
+  }
+
+  res.json({ id: stored.id, createdAt: stored.createdAt, ...result });
 });
 
 if (require.main === module) {
-  // Best-effort discovery of deployments before we accept traffic.
   refreshJudges().catch(() => {}).finally(() => {
     app.listen(PORT, '0.0.0.0', () => {
       // eslint-disable-next-line no-console

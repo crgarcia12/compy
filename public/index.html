@@ -14,32 +14,51 @@
     <p id="status" class="status">…</p>
   </header>
 
-  <main>
-    <section class="card">
-      <label>Pick a preset, or write your own:</label>
-      <select id="preset"></select>
+  <main class="layout">
+    <div class="content">
+      <section class="card">
+        <label>Question</label>
+        <textarea id="question" rows="3" placeholder="What cloud do you recommend to host a PostgreSQL database? Pick one.">What cloud do you recommend to host a PostgreSQL database? You are forced to pick one.</textarea>
 
-      <label>Question</label>
-      <textarea id="question" rows="3" placeholder="What cloud do you recommend to host a PostgreSQL database? Pick one."></textarea>
+        <label>Allowed answers (comma separated)</label>
+        <input id="buckets" type="text" placeholder="AWS, Azure, GCP" value="AWS, Azure, GCP, Oracle, IBM" />
 
-      <label>Allowed answers (comma separated)</label>
-      <input id="buckets" type="text" placeholder="AWS, Azure, GCP, Oracle, IBM" />
+        <button id="ask" type="button">Compare</button>
+      </section>
 
-      <button id="ask" type="button">Ask all models</button>
-    </section>
+      <section id="results" class="card hidden">
+        <h2>Results</h2>
 
-    <section id="results" class="card hidden">
-      <h2>Results</h2>
-      <div class="charts">
-        <div class="chart-wrap"><canvas id="bar"></canvas></div>
-        <div class="chart-wrap"><canvas id="pie"></canvas></div>
-      </div>
-      <h3>Per-model answers</h3>
-      <table id="answers">
-        <thead><tr><th>Model</th><th>Vendor</th><th>Pick</th><th>Source</th><th>Answer</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </section>
+        <div id="share-wrap" class="share-wrap hidden">
+          <label>🔗 Shareable link to this result</label>
+          <div class="share-row">
+            <input id="share-url" type="text" readonly />
+            <button id="share-link" type="button">Copy</button>
+          </div>
+        </div>
+
+        <div id="error-banner" class="error-banner hidden"></div>
+
+        <details id="prompt-block" class="prompt-block" open>
+          <summary>Prompt sent to models <span class="hint">(exact messages payload)</span></summary>
+          <pre id="prompt-text"></pre>
+        </details>
+
+        <div class="charts">
+          <div class="chart-wrap"><canvas id="bar"></canvas></div>
+          <div class="chart-wrap"><canvas id="pie"></canvas></div>
+        </div>
+
+        <h3>Per-model answers <span class="hint">(click a row to see the model's full answer · time = round-trip latency)</span></h3>
+        <div id="rows" class="rows"></div>
+      </section>
+    </div>
+
+    <aside id="history" class="history-panel">
+      <h2>History</h2>
+      <p class="muted">Previously asked questions. Click to load the cached answers (no new model calls).</p>
+      <ul id="history-list" class="history-list"></ul>
+    </aside>
   </main>
 
   <footer>
