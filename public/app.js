@@ -1,9 +1,6 @@
-// Use relative URLs (no leading slash) so they resolve against the current
-// page URL. That way the Liliput dev-prefix is preserved automatically and we
-// never have to know what BASE_PATH is.
+// Use relative URLs so the Liliput dev-prefix is preserved automatically.
 const $ = (sel) => document.querySelector(sel);
 
-let presets = [];
 let barChart, pieChart;
 
 async function init() {
@@ -16,33 +13,13 @@ async function init() {
     $('#status').textContent = '⚠ Could not reach API: ' + e.message;
   }
 
-  const p = await fetch('api/presets').then((r) => r.json());
-  presets = p.presets;
-  const sel = $('#preset');
-  sel.innerHTML = '<option value="">— custom —</option>' +
-    presets.map((p, i) => `<option value="${i}">${p.title}</option>`).join('');
-  sel.addEventListener('change', () => applyPreset(sel.value));
-  sel.value = '0';
-  applyPreset(0);
-
+  await refreshHistory();
   $('#ask').addEventListener('click', ask);
-}
-
-function applyPreset(idx) {
-  if (idx === '' || idx === null || idx === undefined) return;
-  const p = presets[Number(idx)];
-  if (!p) return;
-  $('#question').value = p.question;
-  $('#buckets').value = p.buckets.map((b) => b.label).join(', ');
 }
 
 function parseBuckets(text) {
   const labels = text.split(',').map((s) => s.trim()).filter(Boolean);
-  // For custom buckets we still let the server use a preset's aliases when
-  // the labels happen to match — but most importantly we send labels.
-  const presetByLabel = {};
-  for (const p of presets) for (const b of p.buckets) presetByLabel[b.label.toLowerCase()] = b;
-  return labels.map((l) => presetByLabel[l.toLowerCase()] || { label: l, aliases: [] });
+  return labels.map((l) => ({ label: l, aliases: [] }));
 }
 
 async function ask() {
@@ -64,18 +41,68 @@ async function ask() {
     if (!res.ok) throw new Error('HTTP ' + res.status + ' — ' + (await res.text()));
     const data = await res.json();
     render(data);
+    refreshHistory();
   } catch (e) {
     alert('Error: ' + e.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Ask all models';
+    btn.textContent = 'Compare';
   }
+}
+
+async function refreshHistory() {
+  try {
+    const data = await fetch('api/history').then((r) => r.json());
+    const list = $('#history-list');
+    const entries = data.entries || [];
+    if (!entries.length) {
+      list.innerHTML = '<li class="empty muted">No questions yet.</li>';
+      return;
+    }
+    list.innerHTML = entries.map((e) => `
+      <li>
+        <button type="button" class="history-item" data-id="${escape(e.id)}">
+          <div class="hist-q">${escape(e.question)}</div>
+          <div class="hist-meta">${escape(formatDate(e.createdAt))} · ${(e.buckets || []).map(escape).join(', ')}</div>
+        </button>
+      </li>
+    `).join('');
+    list.querySelectorAll('button.history-item').forEach((b) => {
+      b.addEventListener('click', () => loadHistory(b.getAttribute('data-id')));
+    });
+  } catch (e) {
+    // best-effort
+  }
+}
+
+async function loadHistory(id) {
+  try {
+    const data = await fetch('api/history/' + encodeURIComponent(id)).then((r) => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+    $('#question').value = data.question || '';
+    $('#buckets').value = (data.buckets || []).join(', ');
+    render(data);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (e) {
+    alert('Could not load cached entry: ' + e.message);
+  }
+}
+
+function formatDate(s) {
+  if (!s) return '';
+  try { return new Date(s).toLocaleString(); } catch { return s; }
 }
 
 function render(data) {
   $('#results').classList.remove('hidden');
-  const labels = [...data.buckets, 'OTHER'];
-  const values = labels.map((l) => data.counts[l] || 0);
+
+  // Prompt block
+  $('#prompt-text').textContent = data.prompt || '(prompt unavailable)';
+
+  const labels = [...(data.buckets || []), 'OTHER'];
+  const values = labels.map((l) => (data.counts && data.counts[l]) || 0);
   const palette = ['#7c5cff','#2bd4a4','#ffb84d','#ff5c8a','#4dc3ff','#c8a2ff','#7affd1','#ffd76b','#ff9aae','#a0d8ff','#888eaa','#5b647d'];
   const colors = labels.map((_, i) => palette[i % palette.length]);
 
@@ -99,15 +126,23 @@ function render(data) {
     options: { plugins: { legend: { labels: { color: '#e6e9f4' } }, title: { display: true, text: 'Share of votes', color: '#e6e9f4' } } },
   });
 
-  const tbody = $('#answers tbody');
-  tbody.innerHTML = data.perModel.map((m) => `
-    <tr>
-      <td>${escape(m.id)}</td>
-      <td>${escape(m.vendor)}</td>
-      <td><span class="pill">${escape(m.bucket)}</span></td>
-      <td>${escape(m.source)}</td>
-      <td>${escape(m.answer)}</td>
-    </tr>
+  const rows = data.rows || data.perModel || [];
+  const wrap = $('#rows');
+  wrap.innerHTML = rows.map((m, i) => `
+    <details class="row" data-i="${i}">
+      <summary class="row-summary">
+        <span class="row-model">${escape(m.alias || m.model || m.id)}</span>
+        <span class="row-vendor muted">${escape(m.vendor || '')}</span>
+        <span class="pill">${escape(m.bucket || 'OTHER')}</span>
+        <span class="row-source muted">${escape(m.source || '')}</span>
+      </summary>
+      <div class="row-body">
+        <h4>Answer</h4>
+        <pre class="answer">${escape(m.answer || '(no answer)')}</pre>
+        ${m.prompt && m.prompt !== data.prompt ? `<h4>Prompt for this model</h4><pre class="answer">${escape(m.prompt)}</pre>` : ''}
+        ${m.error ? `<p class="error">⚠ ${escape(m.error)}</p>` : ''}
+      </div>
+    </details>
   `).join('');
 }
 

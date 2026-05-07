@@ -1,0 +1,4 @@
+node_modules/
+data/history.json
+data/history.json.tmp
+*.log

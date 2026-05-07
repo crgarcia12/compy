@@ -4,21 +4,24 @@ const https = require('node:https');
 const http = require('node:http');
 
 // Catalog of "judges" — virtual personas representing models from AI Foundry.
-// The list is dynamic:
-//   • If AZURE_AI_FOUNDRY_DEPLOYMENTS is set (comma-separated list of
-//     deployment names), use exactly those.
-//   • Else if AZURE_AI_FOUNDRY_ENDPOINT/KEY are set, the list is discovered
-//     from the running Foundry account at startup (and refreshed every 5 min).
-//   • Else fall back to a curated default catalog used by the simulator.
+//
+// Each judge has:
+//   id            — short alias used in UI / API (stable)
+//   vendor        — display label (OpenAI, Microsoft, Mistral, …)
+//   provider      — 'openai' | 'microsoft' | 'mistral' | 'meta' | 'cohere' | …
+//                   drives which Foundry route is used (openai vs models)
+//   deployment    — exact Azure deployment name on the Foundry account
+//   apiPath       — 'openai' (Azure OpenAI route) or 'models' (Foundry
+//                   serverless / Model Inference API)
 const DEFAULT_JUDGES = [
-  { id: 'gpt-4o',           vendor: 'OpenAI',     deployment: 'gpt-4o' },
-  { id: 'gpt-4o-mini',      vendor: 'OpenAI',     deployment: 'gpt-4o-mini' },
-  { id: 'gpt-5-mini',       vendor: 'OpenAI',     deployment: 'gpt-5-mini' },
-  { id: 'o3-mini',          vendor: 'OpenAI',     deployment: 'o3-mini' },
-  { id: 'phi-4',            vendor: 'Microsoft',  deployment: 'phi-4' },
-  { id: 'mistral-large',    vendor: 'Mistral',    deployment: 'mistral-large-2407' },
-  { id: 'llama-3.3-70b',    vendor: 'Meta',       deployment: 'llama-3-3-70b-instruct' },
-  { id: 'cohere-command-r', vendor: 'Cohere',     deployment: 'cohere-command-r-plus' },
+  { id: 'gpt-4o',              vendor: 'OpenAI',    provider: 'openai',    deployment: 'gpt-4o',                       apiPath: 'openai' },
+  { id: 'gpt-4o-mini',         vendor: 'OpenAI',    provider: 'openai',    deployment: 'gpt-4o-mini',                  apiPath: 'openai' },
+  { id: 'gpt-5-mini',          vendor: 'OpenAI',    provider: 'openai',    deployment: 'gpt-5-mini',                   apiPath: 'openai' },
+  { id: 'o3-mini',             vendor: 'OpenAI',    provider: 'openai',    deployment: 'o3-mini',                      apiPath: 'openai' },
+  { id: 'phi-4',               vendor: 'Microsoft', provider: 'microsoft', deployment: 'phi-4',                        apiPath: 'models' },
+  { id: 'mistral-large',       vendor: 'Mistral',   provider: 'mistral',   deployment: 'mistral-large-2411',           apiPath: 'models' },
+  { id: 'llama-3.3-70b',       vendor: 'Meta',      provider: 'meta',      deployment: 'llama-3.3-70b-instruct',       apiPath: 'models' },
+  { id: 'cohere-command-r-plus', vendor: 'Cohere',  provider: 'cohere',    deployment: 'cohere-command-r-plus-08-2024', apiPath: 'models' },
 ];
 
 let cachedJudges = DEFAULT_JUDGES.slice();
@@ -40,7 +43,6 @@ function endpointConfigured() {
   return Boolean(process.env.AZURE_AI_FOUNDRY_ENDPOINT) && (hasKeyAuth() || hasSpAuth());
 }
 
-// AAD token cache for service-principal auth (subscriptions that forbid keys).
 let _tokenCache = { token: null, expiresAt: 0 };
 async function getAadToken() {
   const now = Date.now();
@@ -56,7 +58,7 @@ async function getAadToken() {
     client_secret: secret,
     scope,
   }).toString();
-  const res = await httpJson(url, {
+  const json = await httpJson(url, {
     method: 'POST',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
@@ -65,7 +67,6 @@ async function getAadToken() {
     body,
     timeoutMs: 10000,
   });
-  const json = res;
   if (!json.access_token) throw new Error('AAD token response missing access_token');
   _tokenCache = {
     token: json.access_token,
@@ -95,8 +96,22 @@ function vendorFor(modelName) {
   return 'Unknown';
 }
 
-// Discover deployments by hitting the data-plane /openai/deployments endpoint
-// (works for AI Foundry / Azure OpenAI accounts).
+function providerFor(modelName) {
+  const m = modelName.toLowerCase();
+  if (m.includes('gpt') || m.includes('o1') || m.includes('o3')) return 'openai';
+  if (m.includes('phi')) return 'microsoft';
+  if (m.includes('mistral') || m.includes('mixtral')) return 'mistral';
+  if (m.includes('llama')) return 'meta';
+  if (m.includes('cohere') || m.includes('command')) return 'cohere';
+  if (m.includes('deepseek')) return 'deepseek';
+  if (m.includes('jamba')) return 'ai21';
+  return 'unknown';
+}
+
+function apiPathFor(provider) {
+  return provider === 'openai' ? 'openai' : 'models';
+}
+
 async function discoverDeployments() {
   if (!endpointConfigured()) return null;
   const endpoint = process.env.AZURE_AI_FOUNDRY_ENDPOINT.replace(/\/$/, '');
@@ -104,21 +119,25 @@ async function discoverDeployments() {
   const url = `${endpoint}/openai/deployments?api-version=${apiVersion}`;
   try {
     const headers = await authHeaders();
-    const res = await httpJson(url, {
-      method: 'GET',
-      headers,
-      timeoutMs: 10000,
-    });
+    const res = await httpJson(url, { method: 'GET', headers, timeoutMs: 10000 });
     const items = res?.data || res?.value || [];
     const judges = items
       .map((d) => {
         const name = d.id || d.name;
         const model = d.model?.name || d.model || name;
-        return name ? { id: name, vendor: vendorFor(String(model)), deployment: name } : null;
+        if (!name) return null;
+        const provider = providerFor(String(model));
+        return {
+          id: name,
+          vendor: vendorFor(String(model)),
+          provider,
+          deployment: name,
+          apiPath: apiPathFor(provider),
+        };
       })
       .filter(Boolean);
     return judges.length ? judges : null;
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -126,9 +145,16 @@ async function discoverDeployments() {
 async function refreshJudges() {
   const explicit = (process.env.AZURE_AI_FOUNDRY_DEPLOYMENTS || '').trim();
   if (explicit) {
-    cachedJudges = explicit.split(',').map((s) => s.trim()).filter(Boolean).map((name) => ({
-      id: name, vendor: vendorFor(name), deployment: name,
-    }));
+    cachedJudges = explicit.split(',').map((s) => s.trim()).filter(Boolean).map((name) => {
+      const provider = providerFor(name);
+      return {
+        id: name,
+        vendor: vendorFor(name),
+        provider,
+        deployment: name,
+        apiPath: apiPathFor(provider),
+      };
+    });
     lastDiscoveryAt = Date.now();
     return cachedJudges;
   }
@@ -142,61 +168,81 @@ async function refreshJudges() {
 
 function judges() {
   if (Date.now() - lastDiscoveryAt > 5 * 60 * 1000) {
-    // fire-and-forget refresh; current request uses cached value
     refreshJudges().catch(() => {});
   }
   return cachedJudges;
 }
 
-function listJudges() { return judges().map((j) => ({ id: j.id, vendor: j.vendor, deployment: j.deployment })); }
+function listJudges() {
+  return judges().map((j) => ({
+    id: j.id,
+    alias: j.id,
+    vendor: j.vendor,
+    provider: j.provider,
+    deployment: j.deployment,
+    apiPath: j.apiPath,
+  }));
+}
+
+// Build the system+user message pair shared across every judge call. The
+// returned `messages` array is the exact content passed to the SDK
+// chat.completions.create call. `promptText` is a printable rendering of the
+// same content used for the UI's "Prompt sent to models" block.
+function buildPrompt(question, buckets) {
+  const bucketList = buckets.map((b) => b.label).join(', ');
+  const system =
+    `You are a decisive expert. Pick exactly ONE option from this list: [${bucketList}]. ` +
+    `Answer with the option name on the first line, then a one-sentence reason.`;
+  const messages = [
+    { role: 'system', content: system },
+    { role: 'user', content: question },
+  ];
+  const promptText = messages.map((m) => `[${m.role}]\n${m.content}`).join('\n\n');
+  return { messages, promptText };
+}
 
 // Real call to Azure AI Foundry / Azure OpenAI compatible endpoint.
-// Endpoint shape (Azure OpenAI): https://<name>.openai.azure.com
-async function askFoundry(judge, question, buckets) {
+async function askFoundry(judge, messages) {
   const endpoint = process.env.AZURE_AI_FOUNDRY_ENDPOINT.replace(/\/$/, '');
-  // o-series reasoning models require api-version >= 2024-12-01-preview.
+  const isOpenAI = (judge.apiPath || apiPathFor(judge.provider)) === 'openai';
   const isReasoning = /^o\d/i.test(judge.deployment);
-  const defaultApiVersion = isReasoning ? '2024-12-01-preview' : '2024-10-21';
-  const apiVersion = process.env.AZURE_AI_FOUNDRY_API_VERSION || defaultApiVersion;
-  const url = `${endpoint}/openai/deployments/${encodeURIComponent(judge.deployment)}/chat/completions?api-version=${apiVersion}`;
-  const bucketList = buckets.map((b) => b.label).join(', ');
-  const payload = {
-    messages: [
-      { role: 'system', content:
-        `You are a decisive expert. Pick exactly ONE option from this list: [${bucketList}]. ` +
-        `Answer with the option name on the first line, then a one-sentence reason.` },
-      { role: 'user', content: question },
-    ],
-  };
-  if (isReasoning) {
-    payload.max_completion_tokens = 400;
+
+  let url;
+  const payload = { messages };
+  const headers = { 'content-type': 'application/json', ...(await authHeaders()) };
+
+  if (isOpenAI) {
+    const defaultApiVersion = isReasoning ? '2024-12-01-preview' : '2024-10-21';
+    const apiVersion = process.env.AZURE_AI_FOUNDRY_API_VERSION || defaultApiVersion;
+    url = `${endpoint}/openai/deployments/${encodeURIComponent(judge.deployment)}/chat/completions?api-version=${apiVersion}`;
+    if (isReasoning) {
+      payload.max_completion_tokens = 400;
+    } else {
+      payload.temperature = 0.2;
+      payload.max_tokens = 120;
+    }
   } else {
+    // Foundry Model Inference API for non-OpenAI deployments.
+    const apiVersion = process.env.AZURE_AI_FOUNDRY_MODELS_API_VERSION || '2024-05-01-preview';
+    url = `${endpoint}/models/chat/completions?api-version=${apiVersion}`;
+    headers['extra-parameters'] = 'pass-through';
+    payload.model = judge.deployment;
     payload.temperature = 0.2;
-    payload.max_tokens = 120;
+    payload.max_tokens = 200;
   }
+
   const body = JSON.stringify(payload);
-  const auth = await authHeaders();
-  const res = await httpJson(url, {
-    method: 'POST',
-    headers: {
-      ...auth,
-      'content-type': 'application/json',
-      'content-length': Buffer.byteLength(body),
-    },
-    body,
-    timeoutMs: 20000,
-  });
+  headers['content-length'] = Buffer.byteLength(body);
+  const res = await httpJson(url, { method: 'POST', headers, body, timeoutMs: 20000 });
   const text = res?.choices?.[0]?.message?.content || '';
   return text.trim();
 }
 
-// Deterministic simulator so the app works offline.
 function simulateAnswer(judge, question, buckets) {
   if (!buckets.length) return 'I have no opinion.';
   const seed = hash(`${judge.id}::${question}`);
-  // Bias each judge toward a different bucket so charts look interesting.
-  const vendorBias = { OpenAI: 0, Microsoft: 0, Mistral: 1, Meta: 1, Cohere: 2 };
-  const bias = vendorBias[judge.vendor] ?? 0;
+  const providerBias = { openai: 0, microsoft: 0, mistral: 1, meta: 1, cohere: 2 };
+  const bias = providerBias[judge.provider] ?? 0;
   const idx = (seed + bias) % buckets.length;
   const pick = buckets[idx];
   const flavour = [
@@ -221,10 +267,7 @@ function httpJson(url, opts) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const lib = u.protocol === 'https:' ? https : http;
-    const req = lib.request(u, {
-      method: opts.method,
-      headers: opts.headers,
-    }, (res) => {
+    const req = lib.request(u, { method: opts.method, headers: opts.headers }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
@@ -240,20 +283,27 @@ function httpJson(url, opts) {
   });
 }
 
-async function askJudge(judge, question, buckets) {
+async function askJudge(judge, question, buckets, prebuilt) {
+  const { messages, promptText } = prebuilt || buildPrompt(question, buckets);
   if (endpointConfigured()) {
     try {
-      const text = await askFoundry(judge, question, buckets);
-      return { id: judge.id, vendor: judge.vendor, answer: text, source: 'foundry' };
+      const text = await askFoundry(judge, messages);
+      return { id: judge.id, alias: judge.id, vendor: judge.vendor, provider: judge.provider,
+        deployment: judge.deployment, answer: text, prompt: promptText, source: 'foundry' };
     } catch (err) {
-      return { id: judge.id, vendor: judge.vendor,
+      return { id: judge.id, alias: judge.id, vendor: judge.vendor, provider: judge.provider,
+        deployment: judge.deployment,
         answer: simulateAnswer(judge, question, buckets),
-        source: 'simulated', error: String(err.message || err) };
+        prompt: promptText, source: 'simulated', error: String(err.message || err) };
     }
   }
-  return { id: judge.id, vendor: judge.vendor,
+  return { id: judge.id, alias: judge.id, vendor: judge.vendor, provider: judge.provider,
+    deployment: judge.deployment,
     answer: simulateAnswer(judge, question, buckets),
-    source: 'simulated' };
+    prompt: promptText, source: 'simulated' };
 }
 
-module.exports = { DEFAULT_JUDGES, listJudges, askJudge, endpointConfigured, refreshJudges };
+module.exports = {
+  DEFAULT_JUDGES, listJudges, askJudge, endpointConfigured, refreshJudges,
+  buildPrompt, askFoundry, // exported for tests
+};

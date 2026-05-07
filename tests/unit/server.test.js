@@ -2,6 +2,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+// Isolate history persistence so unit tests never touch repo files.
+process.env.COMPY_HISTORY_PATH = path.join(
+  fs.mkdtempSync(path.join(os.tmpdir(), 'compy-srv-')),
+  'history.json',
+);
 const app = require('../../src/server');
 
 function listen(app) {

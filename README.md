@@ -60,8 +60,17 @@ from simulation to real model calls.
 | GET    | `/`            | Single-page UI                                     |
 | GET    | `/api/health`  | `{ ok, foundry }`                                  |
 | GET    | `/api/judges`  | Roster of judge models                             |
-| GET    | `/api/presets` | Ready-to-run prompts & buckets                     |
-| POST   | `/api/compare` | `{ question, buckets }` → counts + per-model rows  |
+| GET    | `/api/history` | List of recent questions (server-side cache, LRU 50) |
+| GET    | `/api/history/:id` | Full cached comparison (counts, rows, prompt) |
+| POST   | `/api/compare` | `{ question, buckets }` → counts + per-model rows + cache id |
+
+## History cache
+
+Every successful `/api/compare` is stored in a flat-file JSON cache at
+`data/history.json` (override with `COMPY_HISTORY_PATH`). The right-hand
+**History** panel in the UI lists the last 50 questions; clicking one
+re-renders charts and per-model answers from the cache without spending
+new tokens. Cache is global, single-tenant, and LRU-bounded at 50 entries.
 
 ## Liliput compatibility
 
