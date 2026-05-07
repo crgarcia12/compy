@@ -148,7 +148,7 @@ function judges() {
   return cachedJudges;
 }
 
-function listJudges() { return judges().map((j) => ({ id: j.id, vendor: j.vendor })); }
+function listJudges() { return judges().map((j) => ({ id: j.id, vendor: j.vendor, deployment: j.deployment })); }
 
 // Real call to Azure AI Foundry / Azure OpenAI compatible endpoint.
 // Endpoint shape (Azure OpenAI): https://<name>.openai.azure.com

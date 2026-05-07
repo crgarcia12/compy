@@ -23,7 +23,10 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/judges', (_req, res) => {
-  res.json({ foundry: endpointConfigured(), judges: listJudges() });
+  res.json({
+    foundry: endpointConfigured(),
+    judges: listJudges().map(({ id, vendor }) => ({ id, vendor })),
+  });
 });
 
 // Suggested ready-to-run prompts so the UI is useful out of the box.
