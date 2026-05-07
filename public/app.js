@@ -101,6 +101,20 @@ function render(data) {
   // Prompt block
   $('#prompt-text').textContent = data.prompt || '(prompt unavailable)';
 
+  const rowsAll = data.rows || data.perModel || [];
+  const erroredCount = rowsAll.filter((r) => r.bucket === 'ERROR' || r.source === 'error').length;
+  const votingCount = rowsAll.length - erroredCount;
+  const banner = $('#error-banner');
+  if (banner) {
+    if (erroredCount > 0) {
+      banner.classList.remove('hidden');
+      banner.innerHTML = `⚠ ${erroredCount} of ${rowsAll.length} model${rowsAll.length === 1 ? '' : 's'} failed and did <strong>not</strong> vote in the chart below. Only ${votingCount} model${votingCount === 1 ? '' : 's'} actually answered. Open the failing rows for details.`;
+    } else {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+    }
+  }
+
   const labels = [...(data.buckets || []), 'OTHER'];
   const values = labels.map((l) => (data.counts && data.counts[l]) || 0);
   const palette = ['#7c5cff','#2bd4a4','#ffb84d','#ff5c8a','#4dc3ff','#c8a2ff','#7affd1','#ffd76b','#ff9aae','#a0d8ff','#888eaa','#5b647d'];
@@ -128,24 +142,28 @@ function render(data) {
 
   const rows = data.rows || data.perModel || [];
   const wrap = $('#rows');
-  wrap.innerHTML = rows.map((m, i) => `
-    <details class="row" data-i="${i}">
+  wrap.innerHTML = rows.map((m, i) => {
+    const isErr = m.bucket === 'ERROR' || m.source === 'error';
+    const pill = isErr
+      ? `<span class="pill pill-error">✗ ERROR</span>`
+      : `<span class="pill">${escape(m.bucket || 'OTHER')}</span>`;
+    return `
+    <details class="row" data-i="${i}"${isErr ? ' open' : ''}>
       <summary class="row-summary">
         <span class="row-model">${escape(m.alias || m.model || m.id)}</span>
         <span class="row-vendor muted">${escape(m.vendor || '')}</span>
-        <span class="pill">${escape(m.bucket || 'OTHER')}</span>
+        ${pill}
         <span class="row-time muted" title="round-trip latency">${formatMs(m.durationMs)}</span>
         <span class="row-source muted">${escape(m.source || '')}</span>
       </summary>
       <div class="row-body">
-        <h4>Answer</h4>
-        <pre class="answer">${escape(m.answer || '(no answer)')}</pre>
+        ${isErr ? '' : `<h4>Answer</h4><pre class="answer">${escape(m.answer || '(no answer)')}</pre>`}
         ${typeof m.durationMs === 'number' ? `<p class="muted">⏱ Took ${m.durationMs} ms</p>` : ''}
         ${m.prompt && m.prompt !== data.prompt ? `<h4>Prompt for this model</h4><pre class="answer">${escape(m.prompt)}</pre>` : ''}
         ${m.error ? `<div class="error-block"><p class="error">⚠ ${escape(m.error)}</p>${errorHint(m.error)}</div>` : ''}
       </div>
-    </details>
-  `).join('');
+    </details>`;
+  }).join('');
 }
 
 function formatMs(ms) {

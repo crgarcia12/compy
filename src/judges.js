@@ -301,12 +301,14 @@ async function askJudge(judge, question, buckets, prebuilt) {
       const text = await askFoundry(judge, messages);
       return { ...base, answer: text, source: 'foundry', durationMs: Date.now() - start };
     } catch (err) {
-      return { ...base,
-        answer: simulateAnswer(judge, question, buckets),
-        source: 'simulated', error: String(err.message || err),
+      // Real failure against a configured endpoint — surface it honestly.
+      // Do NOT fabricate a simulated vote that ends up in the chart.
+      return { ...base, answer: '', source: 'error',
+        error: String(err.message || err),
         durationMs: Date.now() - start };
     }
   }
+  // No Foundry configured at all → deterministic simulation (dev mode).
   const start = Date.now();
   return { ...base, answer: simulateAnswer(judge, question, buckets),
     source: 'simulated', durationMs: Date.now() - start };

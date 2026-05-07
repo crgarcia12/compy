@@ -109,6 +109,8 @@ button[disabled] { opacity: 0.5; cursor: progress; }
 .error-block { margin-top: 8px; padding: 10px 12px; background: rgba(255,133,133,0.06); border: 1px solid rgba(255,133,133,0.25); border-radius: 8px; }
 .error-block .hint { margin: 6px 0 0; line-height: 1.5; }
 .error-block code { background: rgba(255,255,255,0.06); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.error-banner { margin: 8px 0 14px; padding: 10px 14px; border-radius: 8px; background: rgba(255,184,77,0.10); border: 1px solid rgba(255,184,77,0.4); color: #ffd58a; font-size: 13px; line-height: 1.5; }
+.pill-error { background: rgba(255,133,133,0.18) !important; color: var(--err) !important; border: 1px solid rgba(255,133,133,0.35); }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); font-size: 12px; }
 
 .history-panel {

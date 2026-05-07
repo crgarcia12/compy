@@ -68,7 +68,10 @@ app.post('/api/compare', async (req, res) => {
   const judges = listJudges();
   const settled = await Promise.all(judges.map((j) => askJudge(j, question, normBuckets, prebuilt)));
   const rows = settled.map((r) => {
-    const { bucket, confidence } = classifyAnswer(r.answer, normBuckets);
+    const isError = r.source === 'error' || Boolean(r.error);
+    const { bucket, confidence } = isError
+      ? { bucket: 'ERROR', confidence: 0 }
+      : classifyAnswer(r.answer, normBuckets);
     return {
       model: r.id,
       alias: r.alias || r.id,
@@ -84,7 +87,9 @@ app.post('/api/compare', async (req, res) => {
       ...(r.error ? { error: r.error } : {}),
     };
   });
-  const counts = aggregate(rows, normBuckets);
+  // Aggregate over voting rows only — ERROR rows do not get a vote.
+  const votingRows = rows.filter((r) => r.bucket !== 'ERROR');
+  const counts = aggregate(votingRows, normBuckets);
 
   const result = {
     question,
