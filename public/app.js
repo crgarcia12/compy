@@ -15,6 +15,17 @@ async function init() {
 
   await refreshHistory();
   $('#ask').addEventListener('click', ask);
+  $('#share-link').addEventListener('click', copyShareLink);
+
+  // If URL carries ?h=<id>, auto-load that historic entry.
+  const sharedId = new URLSearchParams(window.location.search).get('h');
+  if (sharedId) loadHistory(sharedId, { fromUrl: true });
+
+  // Browser back/forward navigation between shared entries.
+  window.addEventListener('popstate', () => {
+    const id = new URLSearchParams(window.location.search).get('h');
+    if (id) loadHistory(id, { fromUrl: true });
+  });
 }
 
 function parseBuckets(text) {
@@ -41,6 +52,7 @@ async function ask() {
     if (!res.ok) throw new Error('HTTP ' + res.status + ' — ' + (await res.text()));
     const data = await res.json();
     render(data);
+    if (data.id) updateShareUrl(data.id);
     refreshHistory();
   } catch (e) {
     alert('Error: ' + e.message);
@@ -75,7 +87,7 @@ async function refreshHistory() {
   }
 }
 
-async function loadHistory(id) {
+async function loadHistory(id, opts = {}) {
   try {
     const data = await fetch('api/history/' + encodeURIComponent(id)).then((r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -84,10 +96,46 @@ async function loadHistory(id) {
     $('#question').value = data.question || '';
     $('#buckets').value = (data.buckets || []).join(', ');
     render(data);
+    updateShareUrl(id, { replace: Boolean(opts.fromUrl) });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
     alert('Could not load cached entry: ' + e.message);
   }
+}
+
+// Reflect the loaded entry id in the URL so the page can be bookmarked /
+// shared. Uses pushState (or replaceState on initial deep-link load) so the
+// existing path prefix from the proxy is preserved automatically.
+function updateShareUrl(id, opts = {}) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('h', id);
+  const fn = opts.replace ? 'replaceState' : 'pushState';
+  window.history[fn]({ h: id }, '', url.toString());
+  const wrap = $('#share-wrap');
+  if (wrap) wrap.classList.remove('hidden');
+  const input = $('#share-url');
+  if (input) input.value = url.toString();
+}
+
+async function copyShareLink() {
+  const input = $('#share-url');
+  if (!input || !input.value) return;
+  try {
+    await navigator.clipboard.writeText(input.value);
+    flashShareButton('Copied ✓');
+  } catch {
+    input.select();
+    document.execCommand('copy');
+    flashShareButton('Copied ✓');
+  }
+}
+
+function flashShareButton(text) {
+  const btn = $('#share-link');
+  if (!btn) return;
+  const prev = btn.textContent;
+  btn.textContent = text;
+  setTimeout(() => { btn.textContent = prev; }, 1500);
 }
 
 function formatDate(s) {
