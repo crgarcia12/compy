@@ -80,6 +80,7 @@ app.post('/api/compare', async (req, res) => {
       answer: r.answer,
       prompt: r.prompt,
       source: r.source,
+      durationMs: r.durationMs ?? null,
       ...(r.error ? { error: r.error } : {}),
     };
   });

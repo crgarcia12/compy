@@ -86,25 +86,33 @@ async function authHeaders() {
 
 function vendorFor(modelName) {
   const m = modelName.toLowerCase();
-  if (m.includes('gpt') || m.includes('o1') || m.includes('o3')) return 'OpenAI';
+  if (m.includes('gpt') || /\bo[1-9]\b/.test(m) || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'OpenAI';
   if (m.includes('phi')) return 'Microsoft';
-  if (m.includes('mistral') || m.includes('mixtral')) return 'Mistral';
+  if (m.includes('mistral') || m.includes('mixtral') || m.includes('codestral') || m.includes('ministral')) return 'Mistral';
   if (m.includes('llama')) return 'Meta';
   if (m.includes('cohere') || m.includes('command')) return 'Cohere';
   if (m.includes('deepseek')) return 'DeepSeek';
-  if (m.includes('jamba')) return 'AI21';
+  if (m.includes('jamba') || m.includes('ai21')) return 'AI21';
+  if (m.includes('grok')) return 'xAI';
+  if (m.includes('claude')) return 'Anthropic';
+  if (m.includes('kimi') || m.includes('moonshot')) return 'MoonshotAI';
+  if (m.includes('qwen')) return 'Alibaba';
   return 'Unknown';
 }
 
 function providerFor(modelName) {
   const m = modelName.toLowerCase();
-  if (m.includes('gpt') || m.includes('o1') || m.includes('o3')) return 'openai';
+  if (m.includes('gpt') || /\bo[1-9]\b/.test(m) || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'openai';
   if (m.includes('phi')) return 'microsoft';
-  if (m.includes('mistral') || m.includes('mixtral')) return 'mistral';
+  if (m.includes('mistral') || m.includes('mixtral') || m.includes('codestral') || m.includes('ministral')) return 'mistral';
   if (m.includes('llama')) return 'meta';
   if (m.includes('cohere') || m.includes('command')) return 'cohere';
   if (m.includes('deepseek')) return 'deepseek';
-  if (m.includes('jamba')) return 'ai21';
+  if (m.includes('jamba') || m.includes('ai21')) return 'ai21';
+  if (m.includes('grok')) return 'xai';
+  if (m.includes('claude')) return 'anthropic';
+  if (m.includes('kimi') || m.includes('moonshot')) return 'moonshot';
+  if (m.includes('qwen')) return 'alibaba';
   return 'unknown';
 }
 
@@ -285,22 +293,23 @@ function httpJson(url, opts) {
 
 async function askJudge(judge, question, buckets, prebuilt) {
   const { messages, promptText } = prebuilt || buildPrompt(question, buckets);
+  const base = { id: judge.id, alias: judge.id, vendor: judge.vendor, provider: judge.provider,
+    deployment: judge.deployment, prompt: promptText };
   if (endpointConfigured()) {
+    const start = Date.now();
     try {
       const text = await askFoundry(judge, messages);
-      return { id: judge.id, alias: judge.id, vendor: judge.vendor, provider: judge.provider,
-        deployment: judge.deployment, answer: text, prompt: promptText, source: 'foundry' };
+      return { ...base, answer: text, source: 'foundry', durationMs: Date.now() - start };
     } catch (err) {
-      return { id: judge.id, alias: judge.id, vendor: judge.vendor, provider: judge.provider,
-        deployment: judge.deployment,
+      return { ...base,
         answer: simulateAnswer(judge, question, buckets),
-        prompt: promptText, source: 'simulated', error: String(err.message || err) };
+        source: 'simulated', error: String(err.message || err),
+        durationMs: Date.now() - start };
     }
   }
-  return { id: judge.id, alias: judge.id, vendor: judge.vendor, provider: judge.provider,
-    deployment: judge.deployment,
-    answer: simulateAnswer(judge, question, buckets),
-    prompt: promptText, source: 'simulated' };
+  const start = Date.now();
+  return { ...base, answer: simulateAnswer(judge, question, buckets),
+    source: 'simulated', durationMs: Date.now() - start };
 }
 
 module.exports = {

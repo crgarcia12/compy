@@ -29,8 +29,8 @@
       <section id="results" class="card hidden">
         <h2>Results</h2>
 
-        <details id="prompt-block" class="prompt-block">
-          <summary>Prompt sent to models</summary>
+        <details id="prompt-block" class="prompt-block" open>
+          <summary>Prompt sent to models <span class="hint">(exact messages payload)</span></summary>
           <pre id="prompt-text"></pre>
         </details>
 
@@ -39,7 +39,7 @@
           <div class="chart-wrap"><canvas id="pie"></canvas></div>
         </div>
 
-        <h3>Per-model answers <span class="hint">(click a row to see the model's full answer)</span></h3>
+        <h3>Per-model answers <span class="hint">(click a row to see the model's full answer · time = round-trip latency)</span></h3>
         <div id="rows" class="rows"></div>
       </section>
     </div>

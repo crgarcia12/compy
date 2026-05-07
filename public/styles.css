@@ -96,6 +96,7 @@ button[disabled] { opacity: 0.5; cursor: progress; }
 .row-model { font-weight: 600; }
 .row-vendor { font-size: 13px; }
 .row-source { font-size: 12px; }
+.row-time { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 60px; text-align: right; }
 .row-body { padding: 0 14px 14px; border-top: 1px solid var(--border); }
 .row-body h4 { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.06em; }
 .row-body .answer {

@@ -134,16 +134,24 @@ function render(data) {
         <span class="row-model">${escape(m.alias || m.model || m.id)}</span>
         <span class="row-vendor muted">${escape(m.vendor || '')}</span>
         <span class="pill">${escape(m.bucket || 'OTHER')}</span>
+        <span class="row-time muted" title="round-trip latency">${formatMs(m.durationMs)}</span>
         <span class="row-source muted">${escape(m.source || '')}</span>
       </summary>
       <div class="row-body">
         <h4>Answer</h4>
         <pre class="answer">${escape(m.answer || '(no answer)')}</pre>
+        ${typeof m.durationMs === 'number' ? `<p class="muted">⏱ Took ${m.durationMs} ms</p>` : ''}
         ${m.prompt && m.prompt !== data.prompt ? `<h4>Prompt for this model</h4><pre class="answer">${escape(m.prompt)}</pre>` : ''}
         ${m.error ? `<p class="error">⚠ ${escape(m.error)}</p>` : ''}
       </div>
     </details>
   `).join('');
+}
+
+function formatMs(ms) {
+  if (typeof ms !== 'number' || !isFinite(ms)) return '';
+  if (ms < 1000) return ms + ' ms';
+  return (ms / 1000).toFixed(2) + ' s';
 }
 
 function escape(s) {
