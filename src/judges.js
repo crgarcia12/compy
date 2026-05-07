@@ -154,12 +154,12 @@ function listJudges() { return judges().map((j) => ({ id: j.id, vendor: j.vendor
 // Endpoint shape (Azure OpenAI): https://<name>.openai.azure.com
 async function askFoundry(judge, question, buckets) {
   const endpoint = process.env.AZURE_AI_FOUNDRY_ENDPOINT.replace(/\/$/, '');
-  const apiVersion = process.env.AZURE_AI_FOUNDRY_API_VERSION || '2024-10-21';
+  // o-series reasoning models require api-version >= 2024-12-01-preview.
+  const isReasoning = /^o\d/i.test(judge.deployment);
+  const defaultApiVersion = isReasoning ? '2024-12-01-preview' : '2024-10-21';
+  const apiVersion = process.env.AZURE_AI_FOUNDRY_API_VERSION || defaultApiVersion;
   const url = `${endpoint}/openai/deployments/${encodeURIComponent(judge.deployment)}/chat/completions?api-version=${apiVersion}`;
   const bucketList = buckets.map((b) => b.label).join(', ');
-  // o-series reasoning models (o1, o3, o4, …) reject `max_tokens` and require
-  // `max_completion_tokens`; they also only accept the default temperature.
-  const isReasoning = /^o\d/i.test(judge.deployment);
   const payload = {
     messages: [
       { role: 'system', content:
