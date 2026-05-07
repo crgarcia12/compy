@@ -157,16 +157,24 @@ async function askFoundry(judge, question, buckets) {
   const apiVersion = process.env.AZURE_AI_FOUNDRY_API_VERSION || '2024-10-21';
   const url = `${endpoint}/openai/deployments/${encodeURIComponent(judge.deployment)}/chat/completions?api-version=${apiVersion}`;
   const bucketList = buckets.map((b) => b.label).join(', ');
-  const body = JSON.stringify({
+  // o-series reasoning models (o1, o3, o4, …) reject `max_tokens` and require
+  // `max_completion_tokens`; they also only accept the default temperature.
+  const isReasoning = /^o\d/i.test(judge.deployment);
+  const payload = {
     messages: [
       { role: 'system', content:
         `You are a decisive expert. Pick exactly ONE option from this list: [${bucketList}]. ` +
         `Answer with the option name on the first line, then a one-sentence reason.` },
       { role: 'user', content: question },
     ],
-    temperature: 0.2,
-    max_tokens: 120,
-  });
+  };
+  if (isReasoning) {
+    payload.max_completion_tokens = 400;
+  } else {
+    payload.temperature = 0.2;
+    payload.max_tokens = 120;
+  }
+  const body = JSON.stringify(payload);
   const auth = await authHeaders();
   const res = await httpJson(url, {
     method: 'POST',
