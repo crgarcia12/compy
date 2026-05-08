@@ -2,3 +2,29 @@ node_modules/
 data/history.json
 data/history.json.tmp
 *.log
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Credentials and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+service-account.json
+
+# SSH keys
+id_rsa
+id_ed25519
+id_rsa.pub
+id_ed25519.pub
+
+# Azure CLI
+.azure/
+
+# Data directories (may contain sensitive data)
+data/
